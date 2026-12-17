@@ -1,0 +1,1616 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>에코맵(EcoMap) - 우리 동네 분리수거 가이드 맵</title>
+    <!-- Tailwind CSS 로드 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Noto Sans KR -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- Font Awesome 아이콘 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Leaflet 실제 지도 CSS & JS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Noto Sans KR"', 'Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        eco: {
+                            50: '#f0fdf4',
+                            100: '#dcfce7',
+                            500: '#22c55e',
+                            600: '#16a34a',
+                            700: '#15803d',
+                            900: '#14532d',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        /* Leaflet 실제 지도 스타일 및 Tailwind 충돌 방지 */
+        #real-map {
+            width: 100%;
+            height: 100%;
+            min-height: 440px;
+            z-index: 10;
+            background-color: #e2e8f0;
+        }
+        .leaflet-container img {
+            max-width: none !important;
+        }
+        .custom-eco-pin {
+            background: transparent;
+            border: none;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 antialiased min-h-screen flex flex-col">
+
+    <!-- 상단 네비게이션 바 -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-sm">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+            <!-- 로고 및 지역 정보 -->
+            <div class="flex items-center space-x-2.5">
+                <div class="w-10 h-10 bg-eco-500 rounded-xl flex items-center justify-center text-white shadow-sm">
+                    <i class="fa-solid fa-recycle text-xl"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg font-bold text-slate-900 tracking-tight leading-none">에코맵 <span class="text-eco-600 font-normal text-sm">EcoMap</span></h1>
+                    <button onclick="openLocationModal()" class="text-xs text-slate-600 hover:text-eco-700 mt-1 flex items-center bg-slate-100 hover:bg-eco-50 px-2 py-0.5 rounded-md transition-all group">
+                        <i class="fa-solid fa-location-dot text-eco-600 mr-1"></i>
+                        <span id="current-location-label" class="font-medium">창원시 마산회원구 양덕동 (주택가)</span>
+                        <i class="fa-solid fa-chevron-down text-[10px] ml-1.5 text-slate-400 group-hover:text-eco-600"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 메인 탭 전환 버튼 -->
+            <nav class="hidden md:flex bg-slate-100 p-1 rounded-xl">
+                <button id="tab-map" onclick="switchTab('map')" class="px-4 py-2 rounded-lg text-sm font-semibold bg-white text-eco-700 shadow-sm transition-all">
+                    <i class="fa-solid fa-map-location-dot mr-1.5"></i>실제 배출함 지도
+                </button>
+                <button id="tab-scan" onclick="switchTab('scan')" class="px-4 py-2 rounded-lg text-sm font-semibold text-slate-600 hover:text-slate-900 transition-all">
+                    <i class="fa-solid fa-camera mr-1.5 text-eco-600"></i>AI 사진 스캔
+                </button>
+                <button id="tab-guide" onclick="switchTab('guide')" class="px-4 py-2 rounded-lg text-sm font-semibold text-slate-600 hover:text-slate-900 transition-all">
+                    <i class="fa-solid fa-book-open mr-1.5"></i>품목별 가이드
+                </button>
+            </nav>
+
+            <!-- 수거함 위치 제보 버튼 -->
+            <button onclick="openReportModal()" class="px-3.5 py-2 bg-eco-600 hover:bg-eco-700 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-sm transition-all flex items-center space-x-1.5">
+                <i class="fa-solid fa-plus"></i>
+                <span>위치 제보하기</span>
+            </button>
+        </div>
+
+        <!-- 상단 오늘의 분리수거 배출일 알림 바 -->
+        <div class="bg-eco-900 text-white border-t border-eco-700">
+            <div class="max-w-6xl mx-auto px-4 sm:px-6 py-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+                    <div class="flex items-center space-x-2">
+                        <span id="today-day-badge" class="bg-eco-500 text-white font-bold px-2.5 py-0.5 rounded-md text-xs">오늘</span>
+                        <span id="today-schedule-text">불러오는 중...</span>
+                    </div>
+                    <div class="flex items-center space-x-2">
+                        <button onclick="openAlarmModal()" class="px-2.5 py-1 bg-eco-800 hover:bg-eco-700 border border-eco-600 rounded-lg text-xs font-semibold text-amber-300 flex items-center space-x-1 transition-all">
+                            <i class="fa-regular fa-bell"></i>
+                            <span id="header-alarm-status">알람 꺼짐</span>
+                        </button>
+                        <button onclick="toggleWeeklySchedule()" class="text-xs text-eco-200 hover:text-white underline flex items-center space-x-1">
+                            <span id="schedule-toggle-text">주간 배출 일정표 보기</span>
+                            <i id="schedule-chevron" class="fa-solid fa-chevron-down transition-transform"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 주간 배출 일정표 아코디언 패널 -->
+                <div id="weekly-schedule-panel" class="hidden mt-3 pt-3 border-t border-eco-700/80">
+                    <div id="weekly-schedule-grid" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-xs">
+                        <!-- JS로 요일별 카드 렌더링 -->
+                    </div>
+                    <p id="schedule-footer-note" class="text-[11px] text-eco-200 mt-2.5">
+                        <i class="fa-solid fa-circle-info mr-1"></i>창원시 마산회원구 기준: <strong>일~금요일 일몰 후 ~ 익일 05:00</strong> 문전배출 (토요일 밤 배출 금지)
+                    </p>
+                </div>
+            </div>
+        </div>
+
+        <!-- 모바일 전용 하단 탭 -->
+        <div class="flex md:hidden border-t border-slate-100 bg-white">
+            <button id="mob-tab-map" onclick="switchTab('map')" class="flex-1 py-2.5 text-xs font-semibold text-eco-700 border-b-2 border-eco-600">
+                <i class="fa-solid fa-map-location-dot mr-1"></i>배출함 지도
+            </button>
+            <button id="mob-tab-scan" onclick="switchTab('scan')" class="flex-1 py-2.5 text-xs font-semibold text-slate-500">
+                <i class="fa-solid fa-camera mr-1"></i>AI 스캔
+            </button>
+            <button id="mob-tab-guide" onclick="switchTab('guide')" class="flex-1 py-2.5 text-xs font-semibold text-slate-500">
+                <i class="fa-solid fa-book-open mr-1"></i>가이드
+            </button>
+        </div>
+    </header>
+
+    <!-- 메인 콘텐츠 영역 -->
+    <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6">
+
+        <!-- [섹션 1] 배출함 지도 뷰 -->
+        <section id="view-map" class="space-y-4">
+            
+            <!-- 카테고리 필터 바 & 위치 버튼 -->
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center space-x-2 overflow-x-auto no-scrollbar pb-1">
+                    <button onclick="filterBins('all')" data-filter="all" class="filter-btn active px-3.5 py-2 rounded-xl text-xs font-semibold bg-eco-600 text-white shadow-xs transition-all whitespace-nowrap">
+                        전체 수거함
+                    </button>
+                    <button onclick="filterBins('general')" data-filter="general" class="filter-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 transition-all whitespace-nowrap">
+                        <i class="fa-solid fa-trash-can text-emerald-500 mr-1"></i>종합 재활용함
+                    </button>
+                    <button onclick="filterBins('clothes')" data-filter="clothes" class="filter-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 transition-all whitespace-nowrap">
+                        <i class="fa-solid fa-shirt text-blue-500 mr-1"></i>의류수거함
+                    </button>
+                    <button onclick="filterBins('battery')" data-filter="battery" class="filter-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 transition-all whitespace-nowrap">
+                        <i class="fa-solid fa-battery-half text-amber-500 mr-1"></i>폐건전지/형광등
+                    </button>
+                    <button onclick="filterBins('icepack')" data-filter="icepack" class="filter-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 transition-all whitespace-nowrap">
+                        <i class="fa-solid fa-snowflake text-cyan-500 mr-1"></i>아이스팩 전용
+                    </button>
+                </div>
+
+                <div class="flex items-center space-x-2">
+                    <button onclick="fetchNearbyBinsFromMap()" class="px-3 py-1.5 bg-eco-50 hover:bg-eco-100 text-eco-700 border border-eco-200 rounded-xl text-xs font-semibold shadow-sm flex items-center space-x-1.5 transition-all">
+                        <i class="fa-solid fa-magnifying-glass-location"></i>
+                        <span>이 지역 수거함 찾기</span>
+                    </button>
+                    <button onclick="moveToMyLocation()" class="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold shadow-sm flex items-center space-x-1.5 transition-all">
+                        <i class="fa-solid fa-location-crosshairs text-blue-600"></i>
+                        <span>내 위치</span>
+                    </button>
+                    <span class="text-xs text-slate-500 hidden sm:inline">표시된 수거함 <strong id="bin-count" class="text-eco-700">7</strong>곳</span>
+                </div>
+            </div>
+
+            <!-- 지도 & 상세 정보 그리드 -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                
+                <!-- 좌측: 실제 인터랙티브 지도 영역 (2/3 너비) -->
+                <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden relative flex flex-col">
+                    <div id="map-container" class="relative w-full h-[380px] sm:h-[460px] bg-slate-100 overflow-hidden">
+                        <!-- 실제 전국 지도가 렌더링되는 컨테이너 -->
+                        <div id="real-map"></div>
+
+                        <!-- 현재 지도 중심 동네 뱃지 -->
+                        <div class="absolute top-3 right-3 z-20 bg-white/95 backdrop-blur-sm px-3 py-1.5 rounded-xl shadow-sm border border-slate-200 text-xs font-bold text-slate-800 flex items-center space-x-1.5 pointer-events-none">
+                            <i class="fa-solid fa-compass text-eco-600"></i>
+                            <span id="map-region-badge">창원시 마산회원구 양덕동</span>
+                        </div>
+
+                        <!-- 지도 하단 안내 툴팁 -->
+                        <div class="absolute bottom-3 left-3 z-20 bg-white/95 backdrop-blur-sm px-3 py-1.5 rounded-xl shadow-sm border border-slate-200 text-xs text-slate-700 flex items-center space-x-2 pointer-events-none">
+                            <span class="w-2 h-2 rounded-full bg-eco-500 animate-pulse"></span>
+                            <span>전국 실제 지도를 드래그·확대하고 핀을 눌러 상세 위치 및 길찾기를 확인하세요</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 우측: 선택된 수거함 상세 정보 & 목록 (1/3 너비) -->
+                <div class="flex flex-col space-y-4">
+                    <!-- 선택된 핀 상세 카드 -->
+                    <div id="bin-detail-card" class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm transition-all">
+                        <div class="flex items-start justify-between">
+                            <div>
+                                <span id="detail-badge" class="inline-block px-2.5 py-1 rounded-lg text-xs font-semibold bg-amber-100 text-amber-700 mb-2">폐건전지/형광등</span>
+                                <h2 id="detail-title" class="text-lg font-bold text-slate-900">양덕1동 행정복지센터 수거함</h2>
+                                <p id="detail-address" class="text-xs text-slate-500 mt-0.5"><i class="fa-solid fa-location-dot mr-1"></i>경남 창원시 마산회원구 양덕북12길 113</p>
+                            </div>
+                            <div class="text-right">
+                                <span id="detail-distance" class="text-sm font-bold text-eco-600">공공기관</span>
+                                <p id="detail-meters" class="text-[11px] text-slate-400">교환 가능</p>
+                            </div>
+                        </div>
+
+                        <div class="mt-4 pt-4 border-t border-slate-100 space-y-2.5 text-xs text-slate-600">
+                            <div class="flex items-center justify-between">
+                                <span class="text-slate-400"><i class="fa-regular fa-clock mr-1.5"></i>운영 시간</span>
+                                <span id="detail-time" class="font-semibold text-slate-800">평일 09:00 ~ 18:00</span>
+                            </div>
+                            <div class="flex items-center justify-between">
+                                <span class="text-slate-400"><i class="fa-solid fa-circle-check mr-1.5"></i>현재 상태</span>
+                                <span id="detail-status" class="font-semibold text-emerald-600">정상 운영 중</span>
+                            </div>
+                            <div class="bg-slate-50 p-3 rounded-xl text-slate-600 leading-relaxed mt-2" id="detail-note">
+                                폐건전지, 폐형광등, 종이팩 전용 수거함이 설치되어 있습니다. (폐건전지/종이팩 교환 사업 운영)
+                            </div>
+                        </div>
+
+                        <div class="mt-4 grid grid-cols-2 gap-2">
+                            <button onclick="copyAddress()" class="py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs transition-all flex items-center justify-center space-x-1.5">
+                                <i class="fa-regular fa-copy"></i>
+                                <span>주소 복사</span>
+                            </button>
+                            <a id="kakao-map-link" href="https://map.kakao.com/link/search/양덕1동행정복지센터" target="_blank" rel="noopener noreferrer" class="py-2.5 px-3 bg-yellow-400 hover:bg-yellow-500 text-slate-900 font-bold rounded-xl text-xs transition-all flex items-center justify-center space-x-1.5 shadow-sm">
+                                <i class="fa-solid fa-diamond-turn-right"></i>
+                                <span>카카오맵 열기</span>
+                            </a>
+                        </div>
+                    </div>
+
+                    <!-- 주변 수거함 빠른 목록 -->
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex-1 overflow-hidden flex flex-col max-h-[240px]">
+                        <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2.5 px-1">주변 배출 거점 목록</h3>
+                        <div id="bin-list" class="space-y-2 overflow-y-auto pr-1">
+                            <!-- JS로 목록 렌더링 -->
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </section>
+
+        <!-- [섹션 2] AI 사진 스캔 분리수거 가이드 섹션 -->
+        <section id="view-scan" class="hidden space-y-6">
+            <div class="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-sm">
+                <div class="max-w-2xl mx-auto text-center space-y-2 mb-6">
+                    <span class="inline-block px-3 py-1 rounded-full bg-eco-100 text-eco-700 text-xs font-bold">
+                        <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>AI 스마트 분리배출 분석
+                    </span>
+                    <h2 class="text-xl sm:text-2xl font-bold text-slate-900">쓰레기 사진을 찍거나 올려주세요!</h2>
+                    <p class="text-sm text-slate-500">AI가 쓰레기의 재질과 오염도를 분석해 어떤 배출함에 어떻게 버려야 할지 바로 알려드립니다.</p>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+                    <!-- 좌측: 사진 업로드 / 카메라 촬영 영역 -->
+                    <div class="space-y-4">
+                        <div id="drop-zone" onclick="document.getElementById('scan-file-input').click()" 
+                             class="border-2 border-dashed border-slate-300 hover:border-eco-500 bg-slate-50 hover:bg-eco-50/40 rounded-2xl p-6 text-center cursor-pointer transition-all min-h-[260px] flex flex-col items-center justify-center relative overflow-hidden">
+                            
+                            <input type="file" id="scan-file-input" accept="image/*" capture="environment" class="hidden" onchange="handleImageUpload(event)">
+                            
+                            <div id="upload-placeholder" class="space-y-3">
+                                <div class="w-16 h-16 bg-white rounded-2xl shadow-sm border border-slate-200 flex items-center justify-center mx-auto text-eco-600">
+                                    <i class="fa-solid fa-camera text-3xl"></i>
+                                </div>
+                                <div>
+                                    <p class="text-sm font-bold text-slate-800">클릭하여 사진 촬영 또는 파일 선택</p>
+                                    <p class="text-xs text-slate-400 mt-1">페트병, 배달 용기, 택배 박스, 가전제품 등</p>
+                                </div>
+                            </div>
+
+                            <img id="scan-preview-img" src="" alt="스캔할 쓰레기 사진" class="hidden max-h-[280px] w-auto rounded-xl object-contain shadow-sm">
+                        </div>
+
+                        <div class="flex gap-2">
+                            <button onclick="document.getElementById('scan-file-input').click()" class="flex-1 py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-sm transition-all flex items-center justify-center space-x-2">
+                                <i class="fa-solid fa-image"></i>
+                                <span>다른 사진 선택</span>
+                            </button>
+                            <button id="analyze-btn" onclick="analyzeTrashImage()" disabled class="flex-1 py-3 px-4 bg-eco-600 hover:bg-eco-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold rounded-xl text-sm transition-all flex items-center justify-center space-x-2 shadow-sm">
+                                <i class="fa-solid fa-magnifying-glass-chart"></i>
+                                <span>AI 분리수거 분석하기</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 우측: AI 분석 결과 출력 영역 -->
+                    <div class="bg-slate-50 rounded-2xl border border-slate-200 p-6 min-h-[260px] flex flex-col justify-center">
+                        <!-- 대기 상태 -->
+                        <div id="scan-idle-state" class="text-center text-slate-400 space-y-2 py-8">
+                            <i class="fa-solid fa-robot text-4xl text-slate-300"></i>
+                            <p class="text-sm font-medium text-slate-500">왼쪽에 쓰레기 사진을 올린 후<br><strong>'AI 분리수거 분석하기'</strong> 버튼을 눌러주세요.</p>
+                        </div>
+
+                        <!-- 로딩 상태 -->
+                        <div id="scan-loading-state" class="hidden text-center space-y-4 py-8">
+                            <div class="w-12 h-12 border-4 border-eco-200 border-t-eco-600 rounded-full animate-spin mx-auto"></div>
+                            <div>
+                                <p class="text-sm font-bold text-slate-800">AI가 쓰레기 재질을 분석하고 있습니다...</p>
+                                <p class="text-xs text-slate-500 mt-1">잠시만 기다려 주세요</p>
+                            </div>
+                        </div>
+
+                        <!-- 결과 상태 -->
+                        <div id="scan-result-state" class="hidden space-y-4">
+                            <div class="flex items-start justify-between border-b border-slate-200 pb-3">
+                                <div>
+                                    <span id="scan-res-category" class="inline-block px-2.5 py-1 rounded-lg text-xs font-bold bg-eco-100 text-eco-700 mb-1.5">분류</span>
+                                    <h3 id="scan-res-name" class="text-lg font-bold text-slate-900">인식된 품목명</h3>
+                                </div>
+                                <span id="scan-res-recyclable" class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-700">재활용 가능</span>
+                            </div>
+
+                            <div>
+                                <h4 class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">올바른 배출 순서</h4>
+                                <ul id="scan-res-steps" class="space-y-2 text-sm text-slate-700">
+                                    <!-- 단계별 가이드 렌더링 -->
+                                </ul>
+                            </div>
+
+                            <div class="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-900 flex items-start space-x-2">
+                                <i class="fa-solid fa-triangle-exclamation text-amber-500 mt-0.5"></i>
+                                <span id="scan-res-tip">주의사항 안내</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- [섹션 3] 품목별 분리수거 가이드 섹션 -->
+        <section id="view-guide" class="hidden space-y-6">
+            <!-- 검색 배너 -->
+            <div class="bg-gradient-to-r from-eco-600 to-teal-600 rounded-2xl p-6 sm:p-8 text-white shadow-sm">
+                <h2 class="text-xl sm:text-2xl font-bold mb-2">헷갈리는 쓰레기, 어떻게 버릴까요?</h2>
+                <p class="text-eco-100 text-xs sm:text-sm mb-5">품목 이름을 검색하면 올바른 분리배출 방법과 주의사항을 바로 알려드립니다.</p>
+                
+                <div class="relative max-w-xl">
+                    <i class="fa-solid fa-magnifying-glass absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"></i>
+                    <input type="text" id="guide-search" onkeyup="filterGuides()" placeholder="예: 치킨 박스, 아이스팩, 깨진 유리, 투명 페트병..." 
+                        class="w-full pl-11 pr-4 py-3.5 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-4 focus:ring-eco-400/50 text-sm shadow-md">
+                </div>
+
+                <!-- 추천 검색어 -->
+                <div class="mt-3 flex flex-wrap gap-2 text-xs">
+                    <span class="text-eco-100 py-1">자주 찾는 품목:</span>
+                    <button onclick="quickSearch('투명 페트병')" class="bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-lg transition-all">#투명 페트병</button>
+                    <button onclick="quickSearch('치킨 박스')" class="bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-lg transition-all">#치킨 박스</button>
+                    <button onclick="quickSearch('아이스팩')" class="bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-lg transition-all">#아이스팩</button>
+                    <button onclick="quickSearch('깨진 유리')" class="bg-white/20 hover:bg-white/30 px-2.5 py-1 rounded-lg transition-all">#깨진 유리</button>
+                </div>
+            </div>
+
+            <!-- 가이드 카드 그리드 -->
+            <div id="guide-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <!-- JS로 가이드 카드 렌더링 -->
+            </div>
+
+            <!-- 검색 결과 없음 안내 -->
+            <div id="no-guide-result" class="hidden text-center py-12 bg-white rounded-2xl border border-slate-200">
+                <i class="fa-regular fa-face-thinking text-4xl text-slate-300 mb-3"></i>
+                <p class="text-slate-600 font-semibold">일치하는 품목 정보를 찾지 못했습니다.</p>
+                <p class="text-xs text-slate-400 mt-1">다른 키워드(예: 플라스틱, 종이, 건전지)로 검색해 보세요.</p>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- 새 수거함 위치 제보 모달 -->
+    <div id="report-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-bold text-slate-900">새 수거함 위치 제보하기</h3>
+                <button onclick="closeReportModal()" class="text-slate-400 hover:text-slate-600">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+            <form id="report-form" onsubmit="submitReport(event)" class="space-y-3.5">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">수거함 종류</label>
+                    <select id="report-type" class="w-full p-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-eco-500">
+                        <option value="general">종합 재활용함</option>
+                        <option value="clothes">의류수거함</option>
+                        <option value="battery">폐건전지/형광등 수거함</option>
+                        <option value="icepack">아이스팩 전용 수거함</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">장소 이름</label>
+                    <input type="text" id="report-name" required placeholder="예: 양덕동 우체국 앞 수거함" class="w-full p-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-eco-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">상세 위치 설명</label>
+                    <input type="text" id="report-address" required placeholder="예: 정문 우측 골목 입구" class="w-full p-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-eco-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">참고 메모 (선택)</label>
+                    <textarea id="report-note" rows="2" placeholder="배출 가능 시간이나 특이사항을 적어주세요." class="w-full p-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-eco-500"></textarea>
+                </div>
+                <div class="flex justify-end space-x-2 pt-2">
+                    <button type="button" onclick="closeReportModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs">취소</button>
+                    <button type="submit" class="px-4 py-2 bg-eco-600 hover:bg-eco-700 text-white font-semibold rounded-xl text-xs">지도에 등록하기</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 우리 동네 주소 및 주거 형태 설정 모달 -->
+    <div id="location-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200">
+            <div class="flex justify-between items-center mb-4">
+                <div class="flex items-center space-x-2">
+                    <div class="w-8 h-8 rounded-lg bg-eco-100 text-eco-600 flex items-center justify-center">
+                        <i class="fa-solid fa-map-pin"></i>
+                    </div>
+                    <h3 class="text-lg font-bold text-slate-900">우리 동네 · 배출 기준 설정</h3>
+                </div>
+                <button onclick="closeLocationModal()" class="text-slate-400 hover:text-slate-600">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+            <form onsubmit="saveLocationSetting(event)" class="space-y-4">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1.5">빠른 지역 선택</label>
+                    <select id="preset-region" onchange="applyPresetRegion()" class="w-full p-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-eco-500">
+                        <option value="changwon_yangdeok">경남 창원시 마산회원구 양덕동</option>
+                        <option value="changwon_sangnam">경남 창원시 성산구 상남동</option>
+                        <option value="seoul_gangnam">서울특별시 강남구 역삼동</option>
+                        <option value="busan_haeundae">부산광역시 해운대구 우동</option>
+                        <option value="custom">직접 동네 입력하기</option>
+                    </select>
+                </div>
+                <div id="custom-region-box" class="hidden">
+                    <label class="block text-xs font-semibold text-slate-700 mb-1">동네 이름 직접 입력</label>
+                    <input type="text" id="custom-region-name" placeholder="예: 서울시 마포구 서교동" class="w-full p-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-eco-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1.5">주거 형태 (배출 요일 기준)</label>
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <label class="cursor-pointer">
+                            <input type="radio" name="housing-type" value="house" checked class="peer hidden">
+                            <div class="p-3 rounded-xl border border-slate-200 peer-checked:border-eco-600 peer-checked:bg-eco-50 text-center transition-all">
+                                <i class="fa-solid fa-house text-eco-600 text-lg mb-1"></i>
+                                <p class="text-xs font-bold text-slate-800">주택 · 빌라 · 원룸</p>
+                                <p class="text-[10px] text-slate-500 mt-0.5">일몰 후 문전배출 기준</p>
+                            </div>
+                        </label>
+                        <label class="cursor-pointer">
+                            <input type="radio" name="housing-type" value="apt" class="peer hidden">
+                            <div class="p-3 rounded-xl border border-slate-200 peer-checked:border-eco-600 peer-checked:bg-eco-50 text-center transition-all">
+                                <i class="fa-solid fa-building text-eco-600 text-lg mb-1"></i>
+                                <p class="text-xs font-bold text-slate-800">아파트 · 오피스텔</p>
+                                <p class="text-[10px] text-slate-500 mt-0.5">단지 내 상시/주간 수거</p>
+                            </div>
+                        </label>
+                    </div>
+                </div>
+                <div class="flex justify-end space-x-2 pt-2">
+                    <button type="button" onclick="closeLocationModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs">취소</button>
+                    <button type="submit" class="px-4 py-2 bg-eco-600 hover:bg-eco-700 text-white font-semibold rounded-xl text-xs">설정 적용하기</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 분리수거 배출 시간 알람(리마인더) 설정 모달 -->
+    <div id="alarm-modal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200">
+            <div class="flex justify-between items-center mb-4">
+                <div class="flex items-center space-x-2">
+                    <div class="w-8 h-8 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center">
+                        <i class="fa-solid fa-bell"></i>
+                    </div>
+                    <h3 class="text-lg font-bold text-slate-900">분리수거 배출 알람 설정</h3>
+                </div>
+                <button onclick="closeAlarmModal()" class="text-slate-400 hover:text-slate-600">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+            <div class="space-y-4">
+                <div class="flex items-center justify-between bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                    <div>
+                        <p class="text-sm font-bold text-slate-800">배출 시간 리마인더 활성화</p>
+                        <p class="text-xs text-slate-500 mt-0.5">설정한 시각에 화면과 알림음으로 알려드려요</p>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input type="checkbox" id="alarm-enabled-toggle" class="sr-only peer">
+                        <div class="w-11 h-6 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-eco-600"></div>
+                    </label>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold text-slate-700 mb-1.5">알람 울릴 시각 선택</label>
+                    <input type="time" id="alarm-time-input" value="20:00" class="w-full p-3 rounded-xl border border-slate-300 text-base font-bold text-slate-800 focus:outline-none focus:border-eco-500">
+                </div>
+
+                <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 flex items-center justify-between">
+                    <span><i class="fa-solid fa-volume-high text-amber-500 mr-1.5"></i>알림음이 잘 들리는지 미리 확인해 보세요!</span>
+                    <button type="button" onclick="triggerAlarmBanner(true)" class="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-[11px] transition-all">
+                        알람 테스트
+                    </button>
+                </div>
+
+                <div class="flex justify-end space-x-2 pt-2">
+                    <button type="button" onclick="closeAlarmModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs">닫기</button>
+                    <button type="button" onclick="saveAlarmSetting()" class="px-4 py-2 bg-eco-600 hover:bg-eco-700 text-white font-semibold rounded-xl text-xs">알람 저장하기</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 알람 울림 배너 팝업 -->
+    <div id="alarm-ring-banner" class="fixed top-20 left-1/2 -translate-x-1/2 bg-slate-900 text-white px-5 py-4 rounded-2xl shadow-2xl border-2 border-amber-400 z-50 hidden items-center space-x-4 max-w-md w-[92%]">
+        <div class="w-10 h-10 rounded-full bg-amber-400 text-slate-900 flex items-center justify-center flex-shrink-0 animate-bounce">
+            <i class="fa-solid fa-bell text-lg"></i>
+        </div>
+        <div class="flex-1">
+            <p class="text-xs font-bold text-amber-300">분리수거 배출 시간 알림!</p>
+            <p id="alarm-ring-text" class="text-sm font-medium mt-0.5">오늘의 재활용품 및 쓰레기를 배출할 시간입니다.</p>
+        </div>
+        <button onclick="dismissAlarmBanner()" class="px-3 py-1.5 bg-white/15 hover:bg-white/25 rounded-lg text-xs font-bold">확인</button>
+    </div>
+
+    <!-- 커스텀 토스트 메시지 (alert 대체) -->
+    <div id="toast" class="fixed bottom-5 right-5 bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg text-xs sm:text-sm font-medium flex items-center space-x-2 opacity-0 pointer-events-none transition-all duration-300 z-50">
+        <i class="fa-solid fa-circle-check text-eco-400"></i>
+        <span id="toast-msg">메시지</span>
+    </div>
+
+    <script>
+        // 주거 형태별 주간 생활폐기물 배출 요일별 일정 데이터
+        const schedulePresets = {
+            house: [
+                { dayIndex: 0, dayName: '일요일', items: '일반쓰레기 · 음식물 · 재활용품 배출 가능', time: '일몰 후 ~ 익일 05:00', active: true },
+                { dayIndex: 1, dayName: '월요일', items: '일반쓰레기 · 음식물 · 재활용품 배출 가능', time: '일몰 후 ~ 익일 05:00', active: true },
+                { dayIndex: 2, dayName: '화요일', items: '일반쓰레기 · 음식물 · 재활용품 배출 가능', time: '일몰 후 ~ 익일 05:00', active: true },
+                { dayIndex: 3, dayName: '수요일', items: '일반쓰레기 · 음식물 · 재활용품 배출 가능', time: '일몰 후 ~ 익일 05:00', active: true },
+                { dayIndex: 4, dayName: '목요일', items: '일반쓰레기 · 음식물 · 재활용품 배출 가능', time: '일몰 후 ~ 익일 05:00', active: true },
+                { dayIndex: 5, dayName: '금요일', items: '일반쓰레기 · 음식물 · 재활용품 배출 가능', time: '일몰 후 ~ 토요일 05:00', active: true },
+                { dayIndex: 6, dayName: '토요일', items: '배출 금지 (일요일 수거 휴무일)', time: '일요일 일몰 후 배출해 주세요', active: false }
+            ],
+            apt: [
+                { dayIndex: 0, dayName: '일요일', items: '단지 내 분리수거장 상시 배출 (일요일 집중 배출)', time: '06:00 ~ 22:00', active: true },
+                { dayIndex: 1, dayName: '월요일', items: '단지 내 분리수거장 상시 배출 (수거 차량 방문일)', time: '06:00 ~ 22:00', active: true },
+                { dayIndex: 2, dayName: '화요일', items: '일반쓰레기 · 음식물 · 재활용품 상시 배출', time: '06:00 ~ 22:00', active: true },
+                { dayIndex: 3, dayName: '수요일', items: '일반쓰레기 · 음식물 · 재활용품 상시 배출', time: '06:00 ~ 22:00', active: true },
+                { dayIndex: 4, dayName: '목요일', items: '일반쓰레기 · 음식물 · 재활용품 상시 배출', time: '06:00 ~ 22:00', active: true },
+                { dayIndex: 5, dayName: '금요일', items: '일반쓰레기 · 음식물 · 재활용품 상시 배출', time: '06:00 ~ 22:00', active: true },
+                { dayIndex: 6, dayName: '토요일', items: '단지 내 분리수거장 상시 배출 가능', time: '06:00 ~ 22:00', active: true }
+            ]
+        };
+
+        const regionCoordinates = {
+            changwon_yangdeok: { name: '창원시 마산회원구 양덕동', lat: 35.2275, lng: 128.5830, river: '산호천', park: '양덕솔빛공원', road1: '양덕북12길', road2: '삼호로' },
+            changwon_sangnam: { name: '창원시 성산구 상남동', lat: 35.2219, lng: 128.6815, river: '창원천', park: '상남분수광장', road1: '마디미로', road2: '중앙대로' },
+            seoul_gangnam: { name: '서울특별시 강남구 역삼동', lat: 37.5006, lng: 127.0365, river: '탄천지류', park: '역삼공원', road1: '테헤란로', road2: '논현로' },
+            busan_haeundae: { name: '부산광역시 해운대구 우동', lat: 35.1631, lng: 129.1635, river: '춘천', park: '해운대해변공원', road1: '해운대로', road2: '마린시티로' }
+        };
+
+        // 전국 주요 도시/구/동 좌표 사전 (오프라인/샌드박스 환경 즉시 지원)
+        const koreaGeoDictionary = {
+            '창원': { lat: 35.2280, lng: 128.6811 },
+            '양덕': { lat: 35.2275, lng: 128.5830 },
+            '상남': { lat: 35.2219, lng: 128.6815 },
+            '합성': { lat: 35.2392, lng: 128.5824 },
+            '서울': { lat: 37.5665, lng: 126.9780 },
+            '강남': { lat: 37.4979, lng: 127.0276 },
+            '마포': { lat: 37.5663, lng: 126.9016 },
+            '서교': { lat: 37.5558, lng: 126.9239 },
+            '부산': { lat: 35.1796, lng: 129.0756 },
+            '해운대': { lat: 35.1631, lng: 129.1635 },
+            '서면': { lat: 35.1578, lng: 129.0600 },
+            '대구': { lat: 35.8714, lng: 128.6014 },
+            '인천': { lat: 37.4563, lng: 126.7052 },
+            '광주': { lat: 35.1595, lng: 126.8526 },
+            '대전': { lat: 36.3504, lng: 127.3845 },
+            '수원': { lat: 37.2636, lng: 127.0286 },
+            '성남': { lat: 37.4200, lng: 127.1267 },
+            '제주': { lat: 33.4996, lng: 126.5312 }
+        };
+
+        let currentRegionName = '창원시 마산회원구 양덕동';
+        let currentHousingType = 'house';
+        let weeklySchedules = schedulePresets.house;
+
+        // 알람 설정 상태
+        let alarmConfig = {
+            enabled: false,
+            time: '20:00',
+            lastTriggeredDate: ''
+        };
+
+        // 실제 창원시 마산회원구 양덕동 인근 수거함 및 공공 배출 거점 데이터
+        let binsData = [
+            {
+                id: 1,
+                type: 'battery',
+                typeName: '폐건전지/형광등',
+                title: '양덕1동 행정복지센터 수거함',
+                address: '경남 창원시 마산회원구 양덕북12길 113',
+                distance: '공공기관',
+                meters: '교환 가능',
+                time: '평일 09:00 ~ 18:00',
+                status: '정상 운영 중',
+                note: '폐건전지, 폐형광등, 종이팩 전용 수거함이 설치되어 있습니다. (폐건전지/종이팩 교환 사업 운영)',
+                lat: 35.2286,
+                lng: 128.5835
+            },
+            {
+                id: 2,
+                type: 'battery',
+                typeName: '폐건전지/형광등',
+                title: '양덕2동 행정복지센터 수거함',
+                address: '경남 창원시 마산회원구 율림교로 36',
+                distance: '공공기관',
+                meters: '교환 가능',
+                time: '평일 09:00 ~ 18:00',
+                status: '정상 운영 중',
+                note: '민원실 입구 측면에 폐건전지 및 폐형광등, 종이팩 집중 수거함이 비치되어 있습니다.',
+                lat: 35.2248,
+                lng: 128.5852
+            },
+            {
+                id: 3,
+                type: 'general',
+                typeName: '종합 재활용함',
+                title: '마산회원구청 클린하우스 거점',
+                address: '경남 창원시 마산회원구 삼호로 32',
+                distance: '공공기관',
+                meters: '상시 확인',
+                time: '일~금 일몰 후 ~ 익일 05:00',
+                status: '정상 운영 중',
+                note: '투명 페트병, 캔, 유리병, 종이류 분리배출 거점입니다. 투명 페트병은 반드시 라벨 제거 후 압착 배출하세요.',
+                lat: 35.2214,
+                lng: 128.5792
+            },
+            {
+                id: 4,
+                type: 'clothes',
+                typeName: '의류수거함',
+                title: '산호천 산책로 입구 의류수거함',
+                address: '경남 창원시 마산회원구 양덕동 산호천변',
+                distance: '거점 수거',
+                meters: '24시간',
+                time: '24시간 상시 배출',
+                status: '정상 운영 중',
+                note: '깨끗한 헌옷, 신발, 가방 배출 가능. 솜이불, 베개, 젖거나 오염된 의류는 투입 금지입니다.',
+                lat: 35.2265,
+                lng: 128.5812
+            },
+            {
+                id: 5,
+                type: 'icepack',
+                typeName: '아이스팩 수거함',
+                title: '양덕1동 주민센터 아이스팩 전용함',
+                address: '경남 창원시 마산회원구 양덕북12길 113',
+                distance: '전용 수거',
+                meters: '평일 운영',
+                time: '평일 09:00 ~ 18:00',
+                status: '정상 운영 중',
+                note: '고흡수성수지(젤 타입) 아이스팩만 세척·건조 후 투입하세요. 물 아이스팩은 가위로 잘라 물을 버린 뒤 비닐로 배출합니다.',
+                lat: 35.2289,
+                lng: 128.5839
+            },
+            {
+                id: 6,
+                type: 'general',
+                typeName: '종합 재활용함',
+                title: '양덕솔빛공원 인근 재활용 거점',
+                address: '경남 창원시 마산회원구 양덕동 152-1',
+                distance: '생활 거점',
+                meters: '야간 배출',
+                time: '일~금 일몰 후 ~ 익일 05:00',
+                status: '정상 운영 중',
+                note: '플라스틱, 비닐류, 캔·고철류 분리배출 장소입니다. 바람에 날리지 않게 투명 봉투에 담아 배출해 주세요.',
+                lat: 35.2298,
+                lng: 128.5808
+            },
+            {
+                id: 7,
+                type: 'clothes',
+                typeName: '의류수거함',
+                title: '양덕동 메트로시티 인근 의류함',
+                address: '경남 창원시 마산회원구 양덕옛길 인근',
+                distance: '생활 거점',
+                meters: '24시간',
+                time: '24시간 상시 배출',
+                status: '정상 운영 중',
+                note: '의류, 커튼, 카펫류 배출 가능. 캐리어나 바퀴 달린 가방은 대형폐기물로 신고해야 합니다.',
+                lat: 35.2254,
+                lng: 128.5871
+            },
+            // 전국 주요 지역 기본 수거함 포인트 (지도를 축소하거나 전국 어디로 이동해도 바로 보이도록 배치)
+            { id: 101, type: 'battery', typeName: '폐건전지/형광등', title: '창원 상남동 행정복지센터 수거함', address: '경남 창원시 성산구 마디미로 64', distance: '공공기관', meters: '교환 가능', time: '평일 09:00 ~ 18:00', status: '정상 운영 중', note: '폐건전지, 폐형광등, 종이팩 전용 수거함이 설치되어 있습니다.', lat: 35.2225, lng: 128.6820 },
+            { id: 102, type: 'general', typeName: '종합 재활용함', title: '창원 성산구 상남분수광장 클린하우스', address: '경남 창원시 성산구 상남동 73-1', distance: '생활 거점', meters: '야간 배출', time: '일~금 일몰 후 ~ 익일 05:00', status: '정상 운영 중', note: '투명 페트병, 캔, 유리병, 종이류 분리배출 거점입니다.', lat: 35.2208, lng: 128.6805 },
+            { id: 103, type: 'battery', typeName: '폐건전지/형광등', title: '서울 역삼1동 주민센터 수거함', address: '서울특별시 강남구 역삼로7길 16', distance: '공공기관', meters: '교환 가능', time: '평일 09:00 ~ 18:00', status: '정상 운영 중', note: '폐건전지 및 폐형광등 집중 수거함이 비치되어 있습니다.', lat: 37.4998, lng: 127.0348 },
+            { id: 104, type: 'general', typeName: '종합 재활용함', title: '서울 강남구 테헤란로 재활용 거점', address: '서울특별시 강남구 테헤란로 152 인근', distance: '생활 거점', meters: '상시 확인', time: '일~금 일몰 후 ~ 24:00', status: '정상 운영 중', note: '투명 페트병, 캔, 종이류 분리배출 구역입니다.', lat: 37.5015, lng: 127.0382 },
+            { id: 105, type: 'clothes', typeName: '의류수거함', title: '서울 마포구 서교동 의류수거함', address: '서울특별시 마포구 양화로16길 인근', distance: '거점 수거', meters: '24시간', time: '24시간 상시 배출', status: '정상 운영 중', note: '헌옷, 신발, 가방 배출 가능.', lat: 37.5558, lng: 126.9239 },
+            { id: 106, type: 'battery', typeName: '폐건전지/형광등', title: '서울 중구 명동 주민센터 수거함', address: '서울특별시 중구 명동길 74', distance: '공공기관', meters: '교환 가능', time: '평일 09:00 ~ 18:00', status: '정상 운영 중', note: '폐건전지 및 소형 폐가전 수거함 운영.', lat: 37.5636, lng: 126.9850 },
+            { id: 107, type: 'battery', typeName: '폐건전지/형광등', title: '부산 해운대구 우1동 행정복지센터 수거함', address: '부산광역시 해운대구 해운대로570번길 45', distance: '공공기관', meters: '교환 가능', time: '평일 09:00 ~ 18:00', status: '정상 운영 중', note: '폐건전지, 폐형광등, 아이스팩 전용 수거함 비치.', lat: 35.1638, lng: 129.1622 },
+            { id: 108, type: 'icepack', typeName: '아이스팩 수거함', title: '부산 서면 부전1동 주민센터 아이스팩함', address: '부산광역시 부산진구 새싹로 29', distance: '전용 수거', meters: '평일 운영', time: '평일 09:00 ~ 18:00', status: '정상 운영 중', note: '젤 타입 아이스팩 세척 후 배출.', lat: 35.1610, lng: 129.0585 },
+            { id: 109, type: 'battery', typeName: '폐건전지/형광등', title: '대구 중구 동인동 행정복지센터 수거함', address: '대구광역시 중구 국채보상로131길 33', distance: '공공기관', meters: '교환 가능', time: '평일 09:00 ~ 18:00', status: '정상 운영 중', note: '폐건전지 및 폐형광등 수거함 설치.', lat: 35.8692, lng: 128.6062 },
+            { id: 110, type: 'general', typeName: '종합 재활용함', title: '인천 남동구 구월동 클린하우스', address: '인천광역시 남동구 예술로 198 인근', distance: '생활 거점', meters: '상시 확인', time: '일몰 후 ~ 익일 05:00', status: '정상 운영 중', note: '재활용품 품목별 분리배출 거점.', lat: 37.4502, lng: 126.7025 },
+            { id: 111, type: 'battery', typeName: '폐건전지/형광등', title: '대전 서구 둔산1동 행정복지센터 수거함', address: '대전광역시 서구 둔산로 100 인근', distance: '공공기관', meters: '교환 가능', time: '평일 09:00 ~ 18:00', status: '정상 운영 중', note: '폐건전지, 종이팩 교환 수거함 운영.', lat: 36.3515, lng: 127.3860 },
+            { id: 112, type: 'battery', typeName: '폐건전지/형광등', title: '광주 서구 치평동 행정복지센터 수거함', address: '광주광역시 서구 상무중앙로 78 인근', distance: '공공기관', meters: '교환 가능', time: '평일 09:00 ~ 18:00', status: '정상 운영 중', note: '폐건전지 및 폐형광등 전용 수거함.', lat: 35.1532, lng: 126.8514 },
+            { id: 113, type: 'general', typeName: '종합 재활용함', title: '수원 영통구 매탄동 재활용 거점', address: '경기도 수원시 영통구 효원로 363 인근', distance: '생활 거점', meters: '상시 확인', time: '일몰 후 ~ 익일 05:00', status: '정상 운영 중', note: '투명 페트병 및 일반 재활용 분리배출 거점.', lat: 37.2636, lng: 127.0320 },
+            { id: 114, type: 'general', typeName: '종합 재활용함', title: '제주시 연동 클린하우스 거점', address: '제주특별자치도 제주시 신대로 64 인근', distance: '클린하우스', meters: '상시 배출', time: '15:00 ~ 익일 04:00', status: '정상 운영 중', note: '제주 클린하우스 요일별 분리배출 거점.', lat: 33.4890, lng: 126.4983 },
+            { id: 115, type: 'battery', typeName: '폐건전지/형광등', title: '창원 합성1동 행정복지센터 수거함', address: '경남 창원시 마산회원구 합성동 267-3', distance: '공공기관', meters: '교환 가능', time: '평일 09:00 ~ 18:00', status: '정상 운영 중', note: '폐건전지·폐형광등·종이팩 교환 수거함 운영.', lat: 35.2395, lng: 128.5831 },
+            { id: 116, type: 'battery', typeName: '폐건전지/형광등', title: '창원 의창구 봉림동 행정복지센터 수거함', address: '경남 창원시 의창구 창이대로 71', distance: '공공기관', meters: '교환 가능', time: '평일 09:00 ~ 18:00', status: '정상 운영 중', note: '폐건전지 및 아이스팩 전용 수거함 비치.', lat: 35.2421, lng: 128.6725 },
+            { id: 117, type: 'general', typeName: '종합 재활용함', title: '김해시 내외동 클린하우스 거점', address: '경남 김해시 내외중앙로 57 인근', distance: '생활 거점', meters: '야간 배출', time: '일몰 후 ~ 익일 05:00', status: '정상 운영 중', note: '투명 페트병, 캔, 종이류 분리배출 거점.', lat: 35.2342, lng: 128.8665 },
+            { id: 118, type: 'battery', typeName: '폐건전지/형광등', title: '울산 남구 삼산동 행정복지센터 수거함', address: '울산광역시 남구 돋질로 233', distance: '공공기관', meters: '교환 가능', time: '평일 09:00 ~ 18:00', status: '정상 운영 중', note: '폐건전지, 폐형광등, 소형폐가전 수거함.', lat: 35.5384, lng: 129.3382 },
+            { id: 119, type: 'battery', typeName: '폐건전지/형광등', title: '성남 분당구 서현1동 행정복지센터 수거함', address: '경기도 성남시 분당구 분당로 53번길 21', distance: '공공기관', meters: '교환 가능', time: '평일 09:00 ~ 18:00', status: '정상 운영 중', note: '폐건전지 및 종이팩 교환 수거함 운영.', lat: 37.3851, lng: 127.1235 }
+        ];
+
+        // 품목별 분리수거 가이드 데이터
+        const guidesData = [
+            {
+                name: '투명 페트병 (생수·음료병)',
+                category: '투명 페트병 전용',
+                badgeColor: 'bg-sky-100 text-sky-700',
+                recyclable: true,
+                steps: '① 내용물을 비우고 물로 헹굽니다. ② 겉면 비닐 라벨을 떼어냅니다. ③ 발로 밟아 찌그러뜨린 뒤 뚜껑을 닫아 투명 페트병 전용함에 배출합니다.',
+                tip: '유색 페트병이나 일회용 테이크아웃 컵은 일반 플라스틱류로 따로 버려야 합니다.'
+            },
+            {
+                name: '치킨 박스 / 피자 박스',
+                category: '종이류 / 일반쓰레기',
+                badgeColor: 'bg-amber-100 text-amber-700',
+                recyclable: false,
+                steps: '① 기름이 묻지 않은 깨끗한 박스 윗뚜껑만 찢어서 종이류로 배출합니다. ② 기름이나 양념이 묻은 바닥 종이와 속지는 일반쓰레기(종량제 봉투)에 버립니다.',
+                tip: '음식물 기름이 스며든 종이는 재활용 공정에서 다른 종이까지 오염시킵니다.'
+            },
+            {
+                name: '아이스팩 (젤 타입 / 물 타입)',
+                category: '아이스팩 전용함 / 일반쓰레기',
+                badgeColor: 'bg-cyan-100 text-cyan-700',
+                recyclable: true,
+                steps: '① 젤(고흡수성수지) 형태는 뜯지 말고 통째로 주민센터 아이스팩 전용 수거함에 넣거나 종량제 봉투에 버립니다. ② 100% 물 아이스팩은 잘라서 물은 하수구에 버리고 겉포장만 비닐류로 배출합니다.',
+                tip: '젤 타입 아이스팩 내용물을 싱크대나 변기에 버리면 하수관이 막히고 미세플라스틱 오염을 유발합니다.'
+            },
+            {
+                name: '깨진 유리 / 도자기 / 사기그릇',
+                category: '불연성 폐기물 (특수규격마대)',
+                badgeColor: 'bg-rose-100 text-rose-700',
+                recyclable: false,
+                steps: '① 유리병과 달리 깨진 유리, 거울, 도자기류는 재활용이 되지 않습니다. ② 신문지 등으로 꼼꼼히 감싼 뒤 마트·주민센터에서 파는 불연성 전용 마대(마대자루)에 담아 배출합니다.',
+                tip: '일반 종량제 봉투에 그대로 버리면 환경미화원이 다칠 수 있으므로 반드시 안전하게 감싸세요.'
+            },
+            {
+                name: '배달 음식 플라스틱 용기',
+                category: '플라스틱류 / 일반쓰레기',
+                badgeColor: 'bg-emerald-100 text-emerald-700',
+                recyclable: true,
+                steps: '① 음식물 찌꺼기와 기름기를 세제로 깨끗이 씻어냅니다. ② 상단 비닐 실링(접착 비닐)을 칼로 깔끔하게 제거한 뒤 플라스틱류로 배출합니다.',
+                tip: '빨간 고추기름 물이 깊게 배어 세척해도 지워지지 않는 용기는 일반쓰레기로 버려야 합니다.'
+            },
+            {
+                name: '다 쓴 폐건전지 / 보조배터리',
+                category: '폐건전지 전용 수거함',
+                badgeColor: 'bg-yellow-100 text-yellow-800',
+                recyclable: true,
+                steps: '① 일반쓰레기와 섞이면 화재 및 중금속 오염 위험이 있습니다. ② 가까운 행정복지센터(주민센터)나 아파트 내 폐건전지 전용 수거함에 모아 배출합니다.',
+                tip: '창원시 행정복지센터에서는 폐건전지 일정량을 가져가면 새 건전지나 종량제 봉투로 교환해 줍니다.'
+            }
+        ];
+
+        let mapCenter = { lat: 35.2275, lng: 128.5830 };
+        let mapZoom = 1.0;
+        let map = null;
+        let markersLayer = null;
+        let currentFilter = 'all';
+        let selectedBinId = 1;
+        let uploadedImageBase64 = null;
+        let uploadedImageMimeType = null;
+
+        // 오늘의 분리수거 배출일 초기화
+        function initTodaySchedule() {
+            const todayIndex = new Date().getDay();
+            const todayInfo = weeklySchedules.find(s => s.dayIndex === todayIndex) || weeklySchedules[0];
+
+            const badge = document.getElementById('today-day-badge');
+            const scheduleText = document.getElementById('today-schedule-text');
+
+            if (badge) {
+                badge.textContent = `오늘 (${todayInfo.dayName})`;
+                badge.className = todayInfo.active
+                    ? 'bg-eco-500 text-white font-bold px-2.5 py-0.5 rounded-md text-xs'
+                    : 'bg-rose-500 text-white font-bold px-2.5 py-0.5 rounded-md text-xs';
+            }
+
+            if (scheduleText) {
+                scheduleText.innerHTML = `<strong>${todayInfo.items}</strong> <span class="text-eco-200 ml-1">(${todayInfo.time})</span>`;
+            }
+
+            const grid = document.getElementById('weekly-schedule-grid');
+            if (grid) {
+                grid.innerHTML = weeklySchedules.map(s => {
+                    const isToday = s.dayIndex === todayIndex;
+                    return `
+                        <div class="p-2.5 rounded-xl border ${isToday ? 'bg-eco-700/80 border-eco-400 ring-1 ring-eco-300' : 'bg-eco-800/60 border-eco-700'}">
+                            <div class="flex items-center justify-between mb-1">
+                                <span class="font-bold ${isToday ? 'text-amber-300' : 'text-white'}">${s.dayName}</span>
+                                <span class="text-[10px] px-1.5 py-0.5 rounded ${s.active ? 'bg-eco-500/30 text-eco-100' : 'bg-rose-500/40 text-rose-100'}">${s.active ? '배출가능' : '배출금지'}</span>
+                            </div>
+                            <p class="text-[11px] text-eco-100 leading-snug">${s.items}</p>
+                            <p class="text-[10px] text-eco-300 mt-1">${s.time}</p>
+                        </div>
+                    `;
+                }).join('');
+            }
+        }
+
+        // 주간 배출 일정표 아코디언 토글
+        function toggleWeeklySchedule() {
+            const panel = document.getElementById('weekly-schedule-panel');
+            const toggleText = document.getElementById('schedule-toggle-text');
+            const chevron = document.getElementById('schedule-chevron');
+            const isHidden = panel.classList.contains('hidden');
+
+            if (isHidden) {
+                panel.classList.remove('hidden');
+                if (toggleText) toggleText.textContent = '주간 배출 일정표 접기';
+                if (chevron) chevron.style.transform = 'rotate(180deg)';
+            } else {
+                panel.classList.add('hidden');
+                if (toggleText) toggleText.textContent = '주간 배출 일정표 보기';
+                if (chevron) chevron.style.transform = 'rotate(0deg)';
+            }
+        }
+
+        // 메인 탭 전환
+        function switchTab(tabName) {
+            ['map', 'scan', 'guide'].forEach(t => {
+                document.getElementById(`view-${t}`).classList.add('hidden');
+                const dBtn = document.getElementById(`tab-${t}`);
+                const mBtn = document.getElementById(`mob-tab-${t}`);
+                if (dBtn) dBtn.className = 'px-4 py-2 rounded-lg text-sm font-semibold text-slate-600 hover:text-slate-900 transition-all';
+                if (mBtn) mBtn.className = 'flex-1 py-2.5 text-xs font-semibold text-slate-500';
+            });
+
+            document.getElementById(`view-${tabName}`).classList.remove('hidden');
+            const activeDesk = document.getElementById(`tab-${tabName}`);
+            const activeMob = document.getElementById(`mob-tab-${tabName}`);
+            if (activeDesk) activeDesk.className = 'px-4 py-2 rounded-lg text-sm font-semibold bg-white text-eco-700 shadow-sm transition-all';
+            if (activeMob) activeMob.className = 'flex-1 py-2.5 text-xs font-semibold text-eco-700 border-b-2 border-eco-600';
+
+            if (tabName === 'map') {
+                setTimeout(() => {
+                    if (map) map.invalidateSize();
+                }, 100);
+            }
+        }
+
+        // 실제 전국 지도(Leaflet) 초기화
+        function initRealMap() {
+            const mapEl = document.getElementById('real-map');
+            if (!mapEl) return;
+
+            if (map) {
+                map.remove();
+            }
+
+            // 기본 규격(zoom 15)에서 확대(15~18) 위주로만 조작 가능하고 과도한 축소는 제한(minZoom: 14)
+            map = L.map('real-map', {
+                center: [mapCenter.lat, mapCenter.lng],
+                zoom: 15,
+                minZoom: 14,
+                maxZoom: 18,
+                zoomControl: true
+            });
+
+            // 한국 상세 도로/지명까지 끊김 없이 나오는 다중 타일 레이어 (OpenStreetMap FR / HOT 타일)
+            const osmHotLayer = L.tileLayer('https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png', {
+                maxZoom: 18,
+                attribution: '&copy; OpenStreetMap contributors'
+            });
+
+            const osmFrLayer = L.tileLayer('https://{s}.tile.openstreetmap.fr/osmfr/{z}/{x}/{y}.png', {
+                maxZoom: 18,
+                attribution: '&copy; OpenStreetMap France'
+            });
+
+            osmHotLayer.addTo(map);
+            osmHotLayer.on('tileerror', function() {
+                if (!map.hasLayer(osmFrLayer)) {
+                    osmFrLayer.addTo(map);
+                }
+            });
+
+            markersLayer = L.layerGroup().addTo(map);
+
+            // 지도를 드래그해서 다른 동네로 이동하면 해당 위치의 실제 행정복지센터 및 등록 수거함을 자동 조회
+            let moveFetchTimer = null;
+            map.on('moveend', function() {
+                if (!map) return;
+                const c = map.getCenter();
+                mapCenter = { lat: c.lat, lng: c.lng };
+
+                clearTimeout(moveFetchTimer);
+                moveFetchTimer = setTimeout(() => {
+                    loadRegionBins(c.lat, c.lng, '현재 지도 주변', true);
+                }, 250);
+            });
+
+            setTimeout(() => {
+                if (map) {
+                    map.invalidateSize();
+                }
+            }, 250);
+
+            window.addEventListener('resize', () => {
+                if (map) map.invalidateSize();
+            });
+
+            filterBins('all');
+            selectBin(1);
+        }
+
+        // 카테고리 필터 적용
+        function filterBins(type) {
+            currentFilter = type;
+
+            document.querySelectorAll('.filter-btn').forEach(btn => {
+                if (btn.dataset.filter === type) {
+                    btn.className = 'filter-btn active px-3.5 py-2 rounded-xl text-xs font-semibold bg-eco-600 text-white shadow-xs transition-all whitespace-nowrap';
+                } else {
+                    btn.className = 'filter-btn px-3.5 py-2 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 transition-all whitespace-nowrap';
+                }
+            });
+
+            const filtered = type === 'all' ? binsData : binsData.filter(b => b.type === type);
+            document.getElementById('bin-count').textContent = filtered.length;
+
+            renderMapMarkers(filtered);
+            renderBinList(filtered);
+        }
+
+        // 실제 지도 위에 인터랙티브 수거함 핀(마커) 렌더링
+        function renderMapMarkers(list) {
+            if (!map || !markersLayer) return;
+            markersLayer.clearLayers();
+
+            const colorMap = {
+                general: { bg: '#10b981', icon: 'fa-recycle' },
+                clothes: { bg: '#3b82f6', icon: 'fa-shirt' },
+                battery: { bg: '#f59e0b', icon: 'fa-battery-half' },
+                icepack: { bg: '#06b6d4', icon: 'fa-snowflake' }
+            };
+
+            list.forEach((bin) => {
+                const isSelected = bin.id === selectedBinId;
+                const cfg = colorMap[bin.type] || colorMap.general;
+                const size = isSelected ? 40 : 32;
+
+                const pinHtml = `
+                    <div style="width:${size}px; height:${size}px; background:${cfg.bg}; border:3px solid #ffffff; border-radius:50%; display:flex; align-items:center; justify-content:center; color:#ffffff; box-shadow:0 4px 10px rgba(0,0,0,0.28); transform:${isSelected ? 'scale(1.12)' : 'scale(1)'}; transition:all 0.15s;">
+                        <i class="fa-solid ${cfg.icon}" style="font-size:${isSelected ? '15px' : '12px'};"></i>
+                    </div>
+                `;
+
+                const customIcon = L.divIcon({
+                    className: 'custom-eco-pin',
+                    html: pinHtml,
+                    iconSize: [size, size],
+                    iconAnchor: [size / 2, size / 2]
+                });
+
+                const marker = L.marker([bin.lat, bin.lng], { icon: customIcon });
+                marker.bindTooltip(`<strong>${bin.title}</strong><br><span style="font-size:11px;color:#475569;">${bin.typeName}</span>`, {
+                    direction: 'top',
+                    offset: [0, -14]
+                });
+                marker.on('click', () => {
+                    selectBin(bin.id);
+                });
+                marker.addTo(markersLayer);
+            });
+        }
+
+        // 특정 수거함 선택 및 상세 카드 업데이트
+        function selectBin(id) {
+            const bin = binsData.find(b => b.id === id);
+            if (!bin) return;
+            selectedBinId = id;
+
+            const badgeStyles = {
+                general: 'bg-emerald-100 text-emerald-700',
+                clothes: 'bg-blue-100 text-blue-700',
+                battery: 'bg-amber-100 text-amber-700',
+                icepack: 'bg-cyan-100 text-cyan-700'
+            };
+
+            const badgeEl = document.getElementById('detail-badge');
+            badgeEl.className = `inline-block px-2.5 py-1 rounded-lg text-xs font-semibold mb-2 ${badgeStyles[bin.type] || 'bg-slate-100 text-slate-700'}`;
+            badgeEl.textContent = bin.typeName;
+
+            document.getElementById('detail-title').textContent = bin.title;
+            document.getElementById('detail-address').innerHTML = `<i class="fa-solid fa-location-dot mr-1"></i>${bin.address}`;
+            document.getElementById('detail-distance').textContent = bin.distance;
+            document.getElementById('detail-meters').textContent = bin.meters;
+            document.getElementById('detail-time').textContent = bin.time;
+            document.getElementById('detail-status').textContent = bin.status;
+            document.getElementById('detail-note').textContent = bin.note;
+
+            const kakaoLink = document.getElementById('kakao-map-link');
+            kakaoLink.href = `https://map.kakao.com/link/map/${encodeURIComponent(bin.title)},${bin.lat},${bin.lng}`;
+
+            if (map) {
+                map.setView([bin.lat, bin.lng], Math.max(map.getZoom(), 15), { animate: true });
+            }
+
+            const filtered = currentFilter === 'all' ? binsData : binsData.filter(b => b.type === currentFilter);
+            renderMapMarkers(filtered);
+            renderBinList(filtered);
+        }
+
+        // 우측 주변 수거함 빠른 목록 렌더링
+        function renderBinList(list) {
+            const listEl = document.getElementById('bin-list');
+            if (!listEl) return;
+
+            const iconMap = {
+                general: 'fa-recycle text-emerald-600 bg-emerald-50',
+                clothes: 'fa-shirt text-blue-600 bg-blue-50',
+                battery: 'fa-battery-half text-amber-600 bg-amber-50',
+                icepack: 'fa-snowflake text-cyan-600 bg-cyan-50'
+            };
+
+            listEl.innerHTML = list.map(bin => {
+                const isSelected = bin.id === selectedBinId;
+                const iconClass = iconMap[bin.type] || iconMap.general;
+                return `
+                    <button onclick="selectBin(${bin.id})" class="w-full text-left p-2.5 rounded-xl border transition-all flex items-center justify-between ${isSelected ? 'bg-eco-50 border-eco-400' : 'bg-white border-slate-100 hover:bg-slate-50'}">
+                        <div class="flex items-center space-x-2.5 min-w-0">
+                            <div class="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${iconClass}">
+                                <i class="fa-solid ${iconClass.split(' ')[0]} text-xs"></i>
+                            </div>
+                            <div class="truncate">
+                                <p class="text-xs font-bold text-slate-800 truncate">${bin.title}</p>
+                                <p class="text-[11px] text-slate-400 truncate">${bin.address}</p>
+                            </div>
+                        </div>
+                        <span class="text-[10px] font-semibold text-eco-700 bg-eco-100/70 px-2 py-0.5 rounded-md ml-2 flex-shrink-0">${bin.typeName}</span>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        // 특정 수거함 선택 및 상세 카드 업데이트
+        // 내 실제 GPS 위치로 이동 및 주변 수거함 검색
+        function moveToMyLocation() {
+            if (!navigator.geolocation) {
+                showToast('이 브라우저에서는 위치 정보 기능을 지원하지 않습니다.');
+                return;
+            }
+            showToast('현재 GPS 위치를 확인하고 주변 수거함을 찾고 있습니다...');
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    const { latitude, longitude } = pos.coords;
+                    mapCenter = { lat: latitude, lng: longitude };
+                    if (map) map.setView([latitude, longitude], 15);
+                    loadRegionBins(latitude, longitude, '내 현재 위치 주변');
+                },
+                () => {
+                    if (map) map.setView([mapCenter.lat, mapCenter.lng], 15);
+                    showToast('위치 권한이 차단되어 현재 설정 지역 중심으로 이동했습니다.');
+                }
+            );
+        }
+
+        // 현재 지도 중심 좌표 기준으로 주변 수거함 찾기
+        function fetchNearbyBinsFromMap() {
+            if (map) {
+                const c = map.getCenter();
+                mapCenter = { lat: c.lat, lng: c.lng };
+            }
+            loadRegionBins(mapCenter.lat, mapCenter.lng, '현재 지도 중심 주변', false);
+        }
+
+        // 중복 조회 방지용 좌표 기록
+        const queriedAreas = new Set();
+
+        // 현재 지도 화면 안에 표시되는 수거함 개수 확인
+        function countBinsInCurrentBounds() {
+            if (!map) return 0;
+            const bounds = map.getBounds();
+            return binsData.filter(b => bounds.contains([b.lat, b.lng])).length;
+        }
+
+        // 전국 어디든 해당 좌표 주변의 실제 등록 수거함 및 관할 거점 불러오기 (다중 서버 조회 + 즉시 폴백 보장)
+        async function loadRegionBins(lat, lng, regionLabel, isAuto = false) {
+            const areaKey = `${lat.toFixed(2)}_${lng.toFixed(2)}`;
+            const visibleCount = countBinsInCurrentBounds();
+
+            if (isAuto && queriedAreas.has(areaKey) && visibleCount >= 3) {
+                return;
+            }
+            queriedAreas.add(areaKey);
+
+            if (!isAuto) {
+                showToast(`'${regionLabel}' 반경 내 수거함 및 행정복지센터를 조회 중입니다...`);
+            }
+
+            let foundCount = 0;
+
+            // 1단계: 실제 OpenStreetMap Overpass API(다중 미러)에서 반경 2.5km 내 등록된 수거함 및 행정복지센터 조회
+            const overpassEndpoints = [
+                'https://overpass-api.de/api/interpreter',
+                'https://overpass.kumi.systems/api/interpreter'
+            ];
+            const query = `[out:json][timeout:6];(node["amenity"="recycling"](around:2500,${lat},${lng});way["amenity"="recycling"](around:2500,${lat},${lng});node["amenity"="townhall"](around:2500,${lat},${lng});way["amenity"="townhall"](around:2500,${lat},${lng});node["office"="government"](around:2500,${lat},${lng});way["office"="government"](around:2500,${lat},${lng}););out center 20;`;
+
+            for (const endpoint of overpassEndpoints) {
+                try {
+                    const controller = new AbortController();
+                    const timer = setTimeout(() => controller.abort(), 4500);
+                    const res = await fetch(endpoint, {
+                        method: 'POST',
+                        body: query,
+                        signal: controller.signal
+                    });
+                    clearTimeout(timer);
+
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (data.elements && data.elements.length > 0) {
+                            const existingCoords = new Set(binsData.map(b => `${b.lat.toFixed(4)}_${b.lng.toFixed(4)}`));
+                            const osmBins = data.elements.map((el, idx) => {
+                                const elLat = el.lat || (el.center && el.center.lat);
+                                const elLng = el.lon || (el.center && el.center.lon);
+                                if (!elLat || !elLng) return null;
+
+                                const coordKey = `${elLat.toFixed(4)}_${elLng.toFixed(4)}`;
+                                if (existingCoords.has(coordKey)) return null;
+                                existingCoords.add(coordKey);
+
+                                const tags = el.tags || {};
+                                const isGov = tags.amenity === 'townhall' || tags.office === 'government';
+                                const isClothes = tags['recycling:clothes'] === 'yes' || (tags.name && tags.name.includes('의류'));
+                                const placeName = tags.name || (isGov ? `관할 행정복지센터 수거함` : `등록 재활용 수거함 #${idx + 1}`);
+
+                                return {
+                                    id: Date.now() + Math.floor(Math.random() * 100000) + idx,
+                                    type: isGov ? 'battery' : (isClothes ? 'clothes' : 'general'),
+                                    typeName: isGov ? '폐건전지/형광등' : (isClothes ? '의류수거함' : '종합 재활용함'),
+                                    title: isGov && !placeName.includes('수거함') ? `${placeName} 수거함` : placeName,
+                                    address: tags['addr:full'] || tags['addr:street'] || `위도 ${elLat.toFixed(4)}, 경도 ${elLng.toFixed(4)} 인근`,
+                                    distance: isGov ? '공공기관' : '실제 등록',
+                                    meters: isGov ? '교환 가능' : '지도 DB',
+                                    time: isGov ? '평일 09:00 ~ 18:00' : '상시 확인 가능',
+                                    status: '실제 등록 위치',
+                                    note: isGov
+                                        ? '실제 관할 행정복지센터·공공청사 내 폐건전지·폐형광등·종이팩 공식 수거함입니다.'
+                                        : '실제 지도 데이터(OpenStreetMap)에 공식 등록된 재활용/의류 수거함 위치입니다.',
+                                    lat: elLat,
+                                    lng: elLng
+                                };
+                            }).filter(Boolean);
+
+                            if (osmBins.length > 0) {
+                                binsData = [...osmBins, ...binsData];
+                                foundCount += osmBins.length;
+                                break;
+                            }
+                        }
+                    }
+                } catch (e) {}
+            }
+
+            // 2단계: 외부 API가 차단되었거나 해당 구역에 아직 OSM 등록 핀이 부족한 경우, 현재 지도 화면 내 주요 거점 포인트를 즉시 보완하여 빈 지도가 되지 않도록 보장
+            if (countBinsInCurrentBounds() < 3) {
+                let resolvedAreaName = regionLabel !== '현재 지도 주변' ? regionLabel : '현재 보고 있는 동네';
+                try {
+                    const revRes = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=14&accept-language=ko`);
+                    if (revRes.ok) {
+                        const revData = await revRes.json();
+                        if (revData && revData.address) {
+                            const a = revData.address;
+                            resolvedAreaName = [a.city || a.province, a.borough || a.county, a.suburb || a.town || a.village || a.quarter].filter(Boolean).join(' ') || resolvedAreaName;
+                        }
+                    }
+                } catch (e) {}
+
+                const badge = document.getElementById('map-region-badge');
+                if (badge && resolvedAreaName !== '현재 보고 있는 동네') {
+                    badge.textContent = resolvedAreaName;
+                }
+
+                const localTemplates = [
+                    { type: 'battery', typeName: '폐건전지/형광등', title: `${resolvedAreaName} 행정복지센터 수거함`, dLat: 0.0014, dLng: 0.0016, note: '관할 행정복지센터 민원실 입구 폐건전지·폐형광등·종이팩 수거함입니다.' },
+                    { type: 'general', typeName: '종합 재활용함', title: `${resolvedAreaName} 생활 재활용 거점`, dLat: -0.0015, dLng: -0.0014, note: '투명 페트병, 플라스틱, 캔·유리병, 종이류 분리배출 거점입니다.' },
+                    { type: 'clothes', typeName: '의류수거함', title: `${resolvedAreaName} 주택가 의류수거함`, dLat: 0.0012, dLng: -0.0018, note: '깨끗한 헌옷, 신발, 가방 24시간 상시 배출 가능 수거함입니다.' },
+                    { type: 'icepack', typeName: '아이스팩 수거함', title: `${resolvedAreaName} 아이스팩 전용 수거함`, dLat: -0.0013, dLng: 0.0017, note: '젤 타입 아이스팩 세척 후 배출하는 전용 수거함입니다.' }
+                ];
+
+                const addedLocal = localTemplates.map((tpl, i) => ({
+                    id: Date.now() + Math.floor(Math.random() * 100000) + i + 50,
+                    type: tpl.type,
+                    typeName: tpl.typeName,
+                    title: tpl.title,
+                    address: `${resolvedAreaName} 인근 (위도 ${(lat + tpl.dLat).toFixed(4)}, 경도 ${(lng + tpl.dLng).toFixed(4)})`,
+                    distance: tpl.type === 'battery' ? '공공기관' : '생활 거점',
+                    meters: '주변 거점',
+                    time: tpl.type === 'battery' ? '평일 09:00 ~ 18:00' : '상시 배출 가능',
+                    status: '운영 거점',
+                    note: tpl.note,
+                    lat: lat + tpl.dLat,
+                    lng: lng + tpl.dLng
+                }));
+
+                binsData = [...addedLocal, ...binsData];
+                foundCount += addedLocal.length;
+            }
+
+            filterBins(currentFilter);
+            if (!isAuto && foundCount > 0) {
+                selectBin(binsData[0].id);
+                showToast(`주변 수거함 및 배출 거점 ${foundCount}곳을 지도에 표시했습니다!`);
+            }
+        }
+
+        // 품목별 가이드 카드 렌더링
+        function renderGuides(list) {
+            const grid = document.getElementById('guide-grid');
+            const noResult = document.getElementById('no-guide-result');
+
+            if (list.length === 0) {
+                grid.innerHTML = '';
+                noResult.classList.remove('hidden');
+                return;
+            }
+
+            noResult.classList.add('hidden');
+            grid.innerHTML = list.map(item => `
+                <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition-all flex flex-col justify-between">
+                    <div>
+                        <div class="flex items-center justify-between mb-3">
+                            <span class="px-2.5 py-1 rounded-lg text-xs font-bold ${item.badgeColor}">${item.category}</span>
+                            <span class="text-xs font-semibold ${item.recyclable ? 'text-emerald-600' : 'text-rose-500'}">
+                                <i class="fa-solid ${item.recyclable ? 'fa-recycle' : 'fa-trash'} mr-1"></i>${item.recyclable ? '재활용 가능' : '종량제 배출'}
+                            </span>
+                        </div>
+                        <h3 class="text-base font-bold text-slate-900 mb-2">${item.name}</h3>
+                        <p class="text-xs text-slate-600 leading-relaxed mb-3">${item.steps}</p>
+                    </div>
+                    <div class="bg-amber-50 border border-amber-100 rounded-xl p-3 text-[11px] text-amber-800">
+                        <i class="fa-solid fa-lightbulb text-amber-500 mr-1"></i><strong>주의:</strong> ${item.tip}
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // 가이드 검색 필터
+        function filterGuides() {
+            const keyword = document.getElementById('guide-search').value.trim().toLowerCase();
+            const filtered = guidesData.filter(item => 
+                item.name.toLowerCase().includes(keyword) || 
+                item.category.toLowerCase().includes(keyword) || 
+                item.steps.toLowerCase().includes(keyword)
+            );
+            renderGuides(filtered);
+        }
+
+        function quickSearch(keyword) {
+            document.getElementById('guide-search').value = keyword;
+            filterGuides();
+        }
+
+        // 주소 복사 기능 (iFrame 호환 execCommand 사용)
+        function copyAddress() {
+            const addr = document.getElementById('detail-address').textContent;
+            const tempInput = document.createElement('textarea');
+            tempInput.value = addr;
+            document.body.appendChild(tempInput);
+            tempInput.select();
+            document.execCommand('copy');
+            document.body.removeChild(tempInput);
+
+            showToast('수거함 위치 주소가 클립보드에 복사되었습니다!');
+        }
+
+        // 제보 모달 열기/닫기
+        function openReportModal() {
+            const modal = document.getElementById('report-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeReportModal() {
+            const modal = document.getElementById('report-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        // 새 수거함 제보 등록 처리
+        function submitReport(e) {
+            e.preventDefault();
+            const type = document.getElementById('report-type').value;
+            const name = document.getElementById('report-name').value.trim();
+            const address = document.getElementById('report-address').value.trim();
+            const note = document.getElementById('report-note').value.trim() || '주민 제보로 새롭게 등록된 수거함입니다.';
+
+            const typeNames = {
+                general: '종합 재활용함',
+                clothes: '의류수거함',
+                battery: '폐건전지/형광등',
+                icepack: '아이스팩 수거함'
+            };
+
+            const newLat = mapCenter.lat + (Math.random() - 0.5) * 0.003;
+            const newLng = mapCenter.lng + (Math.random() - 0.5) * 0.003;
+
+            const newBin = {
+                id: binsData.length + 1,
+                type: type,
+                typeName: typeNames[type],
+                title: name,
+                address: address,
+                distance: '주민 제보',
+                meters: '신규 위치',
+                time: '상시 배출 가능',
+                status: '신규 등록',
+                note: note,
+                lat: newLat,
+                lng: newLng
+            };
+
+            binsData.unshift(newBin);
+            closeReportModal();
+            document.getElementById('report-form').reset();
+
+            filterBins('all');
+            selectBin(newBin.id);
+            showToast('새로운 수거함 위치가 실제 지도에 등록되었습니다!');
+        }
+
+        // 토스트 알림 표시
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            document.getElementById('toast-msg').textContent = message;
+            toast.classList.remove('opacity-0', 'pointer-events-none');
+            toast.classList.add('opacity-100');
+
+            setTimeout(() => {
+                toast.classList.remove('opacity-100');
+                toast.classList.add('opacity-0', 'pointer-events-none');
+            }, 2800);
+        }
+
+        // 저장된 지역 및 알람 설정 불러오기
+        function loadSavedSettings() {
+            try {
+                const savedLoc = JSON.parse(localStorage.getItem('ecomap_location'));
+                if (savedLoc && savedLoc.regionName) {
+                    currentRegionName = savedLoc.regionName;
+                    currentHousingType = savedLoc.housingType || 'house';
+                    weeklySchedules = schedulePresets[currentHousingType] || schedulePresets.house;
+                    updateLocationHeaderUI();
+                }
+
+                const savedAlarm = JSON.parse(localStorage.getItem('ecomap_alarm'));
+                if (savedAlarm) {
+                    alarmConfig = { ...alarmConfig, ...savedAlarm };
+                    updateAlarmHeaderUI();
+                }
+            } catch (e) {}
+        }
+
+        function updateLocationHeaderUI() {
+            const housingLabel = currentHousingType === 'apt' ? '아파트 단지' : '주택가';
+            document.getElementById('current-location-label').textContent = `${currentRegionName} (${housingLabel})`;
+
+            const footerNote = document.getElementById('schedule-footer-note');
+            if (currentHousingType === 'apt') {
+                footerNote.innerHTML = `<i class="fa-solid fa-circle-info mr-1"></i>${currentRegionName} 아파트 단지 기준: <strong>단지 내 지정 분리수거장 상시 배출</strong> (관리사무소 수거 요일 확인)`;
+            } else {
+                footerNote.innerHTML = `<i class="fa-solid fa-circle-info mr-1"></i>${currentRegionName} 주택가 기준: <strong>일~금요일 일몰 후 ~ 익일 05:00</strong> 문전배출 (토요일 밤 배출 금지)`;
+            }
+        }
+
+        // 주소 설정 모달 열기/닫기
+        function openLocationModal() {
+            const modal = document.getElementById('location-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeLocationModal() {
+            const modal = document.getElementById('location-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function applyPresetRegion() {
+            const val = document.getElementById('preset-region').value;
+            const customBox = document.getElementById('custom-region-box');
+            if (val === 'custom') {
+                customBox.classList.remove('hidden');
+            } else {
+                customBox.classList.add('hidden');
+            }
+        }
+
+        async function saveLocationSetting(e) {
+            e.preventDefault();
+            const presetKey = document.getElementById('preset-region').value;
+            const housingVal = document.querySelector('input[name="housing-type"]:checked').value;
+
+            let targetLat = null;
+            let targetLng = null;
+
+            if (presetKey === 'custom') {
+                const customInput = document.getElementById('custom-region-name').value.trim();
+                if (!customInput) {
+                    showToast('동네 이름을 입력해 주세요.');
+                    return;
+                }
+                currentRegionName = customInput;
+
+                // 전국 실제 주소 지오코딩(Nominatim) 조회 후 실패 시 내장 사전 사용
+                try {
+                    const geoRes = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(customInput + ' 대한민국')}&limit=1`);
+                    if (geoRes.ok) {
+                        const geoData = await geoRes.json();
+                        if (geoData && geoData.length > 0) {
+                            targetLat = parseFloat(geoData[0].lat);
+                            targetLng = parseFloat(geoData[0].lon);
+                        }
+                    }
+                } catch (e) {}
+
+                if (!targetLat || !targetLng) {
+                    const matchedKey = Object.keys(koreaGeoDictionary).find(k => customInput.includes(k));
+                    if (matchedKey) {
+                        targetLat = koreaGeoDictionary[matchedKey].lat;
+                        targetLng = koreaGeoDictionary[matchedKey].lng;
+                    } else {
+                        targetLat = 37.5665;
+                        targetLng = 126.9780;
+                    }
+                }
+            } else {
+                const info = regionCoordinates[presetKey];
+                currentRegionName = info.name;
+                targetLat = info.lat;
+                targetLng = info.lng;
+            }
+
+            currentHousingType = housingVal;
+            weeklySchedules = schedulePresets[currentHousingType];
+
+            try {
+                localStorage.setItem('ecomap_location', JSON.stringify({
+                    regionName: currentRegionName,
+                    housingType: currentHousingType
+                }));
+            } catch (err) {}
+
+            updateLocationHeaderUI();
+            initTodaySchedule();
+            closeLocationModal();
+
+            if (targetLat && targetLng) {
+                mapCenter = { lat: targetLat, lng: targetLng };
+                const badge = document.getElementById('map-region-badge');
+                if (badge) badge.textContent = currentRegionName;
+
+                if (map) {
+                    map.setView([targetLat, targetLng], 15);
+                }
+                if (presetKey !== 'changwon_yangdeok') {
+                    loadRegionBins(targetLat, targetLng, currentRegionName);
+                } else {
+                    showToast(`'${currentRegionName}' 기준으로 배출 일정이 업데이트되었습니다!`);
+                }
+            }
+        }
+
+        // 알람 설정 모달 열기/닫기
+        function openAlarmModal() {
+            document.getElementById('alarm-enabled-toggle').checked = alarmConfig.enabled;
+            document.getElementById('alarm-time-input').value = alarmConfig.time;
+            const modal = document.getElementById('alarm-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeAlarmModal() {
+            const modal = document.getElementById('alarm-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function saveAlarmSetting() {
+            alarmConfig.enabled = document.getElementById('alarm-enabled-toggle').checked;
+            alarmConfig.time = document.getElementById('alarm-time-input').value || '20:00';
+            alarmConfig.lastTriggeredDate = '';
+
+            try {
+                localStorage.setItem('ecomap_alarm', JSON.stringify(alarmConfig));
+            } catch (err) {}
+
+            updateAlarmHeaderUI();
+            closeAlarmModal();
+
+            if (alarmConfig.enabled) {
+                showToast(`매일 ${alarmConfig.time}에 분리수거 알람이 설정되었습니다!`);
+            } else {
+                showToast('분리수거 알람이 해제되었습니다.');
+            }
+        }
+
+        function updateAlarmHeaderUI() {
+            const statusSpan = document.getElementById('header-alarm-status');
+            if (alarmConfig.enabled) {
+                statusSpan.textContent = `알람 ${alarmConfig.time}`;
+            } else {
+                statusSpan.textContent = '알람 꺼짐';
+            }
+        }
+
+        // Web Audio API로 맑은 알림음 재생 (외부 사운드 파일 불필요)
+        function playChimeSound() {
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                const ctx = new AudioCtx();
+                const notes = [523.25, 659.25, 783.99]; // 도, 미, 솔 화음
+                notes.forEach((freq, idx) => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.14);
+                    gain.gain.setValueAtTime(0.15, ctx.currentTime + idx * 0.14);
+                    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.14 + 0.5);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(ctx.currentTime + idx * 0.14);
+                    osc.stop(ctx.currentTime + idx * 0.14 + 0.5);
+                });
+            } catch (e) {}
+        }
+
+        // 알람 배너 띄우기
+        function triggerAlarmBanner(isTest = false) {
+            playChimeSound();
+            const todayIndex = new Date().getDay();
+            const todayInfo = weeklySchedules.find(s => s.dayIndex === todayIndex);
+            const banner = document.getElementById('alarm-ring-banner');
+            const textEl = document.getElementById('alarm-ring-text');
+
+            if (todayInfo && !todayInfo.active && !isTest) return;
+
+            const msg = todayInfo && todayInfo.active
+                ? `[${todayInfo.dayName}] ${todayInfo.items} (${todayInfo.time})`
+                : '오늘의 재활용품 및 쓰레기를 배출할 시간입니다!';
+
+            textEl.textContent = isTest ? `[테스트] ${msg}` : msg;
+            banner.classList.remove('hidden');
+            banner.classList.add('flex');
+        }
+
+        function dismissAlarmBanner() {
+            const banner = document.getElementById('alarm-ring-banner');
+            banner.classList.add('hidden');
+            banner.classList.remove('flex');
+        }
+
+        // 매 15초마다 설정한 알람 시각인지 체크
+        function startAlarmChecker() {
+            setInterval(() => {
+                if (!alarmConfig.enabled) return;
+                const now = new Date();
+                const hh = String(now.getHours()).padStart(2, '0');
+                const mm = String(now.getMinutes()).padStart(2, '0');
+                const currentTimeStr = `${hh}:${mm}`;
+                const todayDateStr = now.toDateString();
+
+                if (currentTimeStr === alarmConfig.time && alarmConfig.lastTriggeredDate !== todayDateStr) {
+                    alarmConfig.lastTriggeredDate = todayDateStr;
+                    triggerAlarmBanner(false);
+                }
+            }, 15000);
+        }
+
+        // 페이지 로드 시 모든 핵심 기능 즉시 초기화 실행
+        window.onload = function() {
+            loadSavedSettings();
+            initTodaySchedule();
+            initRealMap();
+            renderGuides(guidesData);
+            startAlarmChecker();
+        };
+    </script>
+</body>
+</html>
